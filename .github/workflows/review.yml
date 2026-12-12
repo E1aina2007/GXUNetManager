@@ -1,0 +1,59 @@
+name: Code review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Review whitespace and single-line comments
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --check "$BASE" HEAD
+          # 只检查独立注释行，允许界面提示和文档正常使用中文标点
+          if git grep -nE '^[[:space:]]*(//|#).*。' -- '*.go' '*.ts' '*.js' '*.mjs' '*.ps1' '*.sh'; then
+            echo '::error::单行注释中请勿使用中文句号'
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Review workflow definitions
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: Review Go formatting and platform-specific code
+        if: hashFiles('go.mod') != ''
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          unformatted=$(git ls-files -z -- '*.go' | xargs -0 -r gofmt -l)
+          if [ -n "$unformatted" ]; then
+            printf '::error::请对以下文件执行 gofmt\n%s\n' "$unformatted"
+            exit 1
+          fi
+          # 逐平台检查构建约束下的源码，不运行应用、测试或打包脚本
+          for os in windows linux darwin; do
+            GOOS=$os GOARCH=amd64 go vet ./...
+          done
