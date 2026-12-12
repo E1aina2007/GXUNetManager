@@ -8,12 +8,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/E1aina2007/GXUNetManager/internal/config"
 	"github.com/E1aina2007/GXUNetManager/internal/control"
 	"github.com/E1aina2007/GXUNetManager/internal/network"
 )
 
 func Serve(ctx context.Context, listener net.Listener) error {
-	return serve(ctx, listener, newMonitor(network.Inspect), time.Minute)
+	m := newMonitor(network.Inspect)
+	path, _ := config.Path()
+	m.loadSettings(path)
+	return serve(ctx, listener, m, m.state.Settings.Interval())
 }
 
 func serve(parent context.Context, listener net.Listener, monitor *monitor, interval time.Duration) error {
@@ -32,6 +36,8 @@ func serve(parent context.Context, listener net.Listener, monitor *monitor, inte
 				return
 			case <-ticker.C:
 				monitor.refresh()
+			case <-monitor.changed:
+				ticker.Reset(monitor.snapshot().Settings.Interval())
 			}
 		}
 	})
@@ -81,6 +87,10 @@ func handle(conn net.Conn, monitor *monitor) bool {
 		reply.Error = "version"
 	case req.Action == control.Refresh:
 		monitor.refresh()
+	case req.Action == control.UpdateInterval:
+		if monitor.setInterval(req.Seconds) != nil {
+			reply.Error = "settings"
+		}
 	case req.Action == control.Stop:
 		stop = true
 	case req.Action != control.Status:

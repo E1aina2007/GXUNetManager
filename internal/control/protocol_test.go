@@ -74,7 +74,7 @@ func TestRefuseUnresponsiveAndMismatchedPeers(t *testing.T) {
 			}()
 			ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 			defer cancel()
-			_, err := exchange(ctx, c, Status)
+			_, err := exchange(ctx, c, Request{Version: Protocol, Action: Status})
 			if err == nil || errors.Is(err, ErrNotRunning) {
 				t.Fatalf("unsafe start decision: %v", err)
 			}
